@@ -1,8 +1,6 @@
 # Quiver
 
-Dependency-free C++23 analytical kernels with runtime SIMD dispatch. Compare, filter, gather,
-reduce, hash, and unpack columnar data through one portable API. Quiver selects scalar, AVX2,
-AVX-512, or NEON at run time.
+**Dependency-free C++23 SIMD kernels for columnar analytics (compare, filter, gather, reduce, hash, unpack) behind one API, with scalar, AVX2, AVX-512, or NEON code selected at run time.**
 
 [![CI](https://github.com/div0rce/quiver/actions/workflows/ci.yml/badge.svg)](https://github.com/div0rce/quiver/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/tag/div0rce/quiver?label=release&sort=semver)](https://github.com/div0rce/quiver/releases)
@@ -14,7 +12,41 @@ AVX-512, or NEON at run time.
 [**Benchmarks**](ledger/README.md) ·
 [**Latest release**](https://github.com/div0rce/quiver/releases/latest)
 
-## Thirty seconds, two files, one command
+Query engines, columnar stores, and dataframe libraries all need these primitives. The fast version
+is different on every CPU, results can drift between instruction sets, and the compiler's
+autovectorizer is a strong baseline that handwritten SIMD does not always beat. Quiver writes that
+layer once per CPU, tests every backend against the scalar reference, and publishes every
+measurement, including the ones it loses.
+
+## Highlights
+
+All speedups are the dispatched backend versus **compiler-autovectorized code at the same
+instruction set** (not versus plain scalar), from the committed [benchmark ledger](ledger/README.md).
+
+- **Apple M2 (NEON):** 5.0 to 7.4x on bitmap-to-indices selection, 6.9 to 11.0x on sub-byte
+  bit-unpack, 4.0 to 7.9x on float sum / min.
+- **Intel i9-9900K (AVX2, Linux, bare metal):** 4.8 to 5.2x on selection, 2.6 to 3.2x on checked
+  arithmetic, 2.3 to 3.2x on compare to bitmap.
+- **Measured honestly.** Each benchmark runs in a fresh process in shuffled order with bootstrap 95%
+  confidence intervals; entries with 5% or more variation are excluded. Where autovectorized code
+  measured faster, Quiver routes to it and the losing numbers stay published.
+- **Tested hard.** 17 CI jobs per pull request across GCC, Clang, MSVC, and Arm with
+  ASan/UBSan/TSan; AVX-512 is correctness-tested under the Intel SDE emulator; 4.5 hours of fuzzing
+  run nightly.
+
+Two machines only. These are not cross-CPU claims, and no AVX-512 timing exists (no AVX-512
+hardware has been measured).
+
+```mermaid
+flowchart TD
+  API["Your code calls one API<br/>e.g. quiver::compare_bitmap(...)"] --> D{Runtime dispatch<br/>detects the CPU}
+  D -->|baseline| S[scalar]
+  D -->|x86| A2[AVX2]
+  D -->|x86| A5[AVX-512]
+  D -->|Arm| N[NEON]
+```
+
+## Quick start: two files, one compile command
 
 Grab `quiver.h` + `quiver.cpp` from the [latest release](https://github.com/div0rce/quiver/releases/latest)
 (or generate them: `python3 tools/amalgamate/amalgamate.py --out-dir .`), then:
@@ -57,33 +89,45 @@ matched=3
 sum=21
 ```
 
-No dependencies, no configuration, no framework. The same two files compile on x86 and Arm; the
-right SIMD backend is picked at run time. More complete programs live in [`examples/`](examples/),
-a full zero-copy integration beneath Apache Arrow (20M rows, verified against `arrow::compute`)
-lives in [`quiver-arrow-example`](https://github.com/div0rce/quiver-arrow-example), and the
+No dependencies and no configuration. The same two files compile on x86 and Arm; the SIMD backend is
+picked at run time. To build the library and its tests from source instead:
+
+```sh
+git clone https://github.com/div0rce/quiver && cd quiver
+cmake --preset release && cmake --build --preset release -j
+ctest --preset release
+```
+
+More complete programs live in [`examples/`](examples/), a zero-copy integration beneath Apache
+Arrow (20M rows, verified against `arrow::compute`) lives in
+[`quiver-arrow-example`](https://github.com/div0rce/quiver-arrow-example), and the
 [vendoring guide](docs/guides/vendoring.md) covers `find_package`, `FetchContent`, and the drop-in.
 
-## Everyone rebuilds this. Nobody enjoys it.
+## Status
+
+- **Current release: [v0.8.0](https://github.com/div0rce/quiver/releases/latest)** (8 tagged
+  releases). All ten operation groups run natively on scalar, AVX2, and NEON. AVX-512 is
+  correctness-verified under Intel SDE only and has never been timed on real hardware. The public
+  API is frozen (internal signature audit clean).
+- **Not yet 1.0, and no known external users.** [ADOPTERS.md](ADOPTERS.md) is empty until
+  independent adoption exists. Performance evidence covers two machines.
+- **The release pipeline is live**: a tag runs the full gate plus the nightly suite (differential
+  cross product, 4.5 h fuzz, MSan/LSan) and publishes the two-file drop-in with checksums and
+  build provenance.
+- **Road to v1.0 is evidence, not features**: register more benchmark machines (x86 AVX-512,
+  more Arm), fill the cross-CPU record, run the release regression gates on at least 2 machines.
+  The plan: [hardware coverage](docs/benchmarks/hardware-coverage-plan.md).
+
+---
+
+## What it replaces
 
 Compare a column. Filter the rows that pass. Build a mask. Gather values. Sum a column. Hash a
 batch of keys. Unpack bit-packed integers. Add two columns without silently overflowing.
 
-Every query engine, every columnar store, every dataframe library needs these. They sound trivial.
-Making them *fast* is not. The fast version is different on every CPU, so teams write the SSE one,
-then the AVX2 one, then the AVX-512 one, then the Arm NEON one, chase the off-by-one in the tail
-loop, discover the results differ across machines, and quietly give up on ever measuring it
-honestly.
-
-Quiver does that layer once, carefully, per CPU, and hides it behind one plain call:
-
-```mermaid
-flowchart TD
-  API["Your code calls one API<br/>e.g. quiver::compare_bitmap(...)"] --> D{Runtime dispatch<br/>detects the CPU}
-  D -->|baseline| S[scalar]
-  D -->|x86| A2[AVX2]
-  D -->|x86| A5[AVX-512]
-  D -->|Arm| N[NEON]
-```
+These sound trivial; making them fast is not. Teams write the SSE version, then AVX2, then AVX-512,
+then Arm NEON, chase the off-by-one in the tail loop, and find the results differ across machines.
+Quiver does that layer once per CPU and hides it behind one plain call (the dispatch diagram above).
 
 ## The ten building blocks
 
@@ -103,39 +147,39 @@ flowchart TD
 Integer and hash results are identical across CPUs. Floating-point sums follow one documented
 reassociation policy, so a result is reproducible for a given version, CPU, and build.
 
-## Measured evidence (two machines, stated plainly)
+## Measured evidence (two machines)
 
-From the committed, reproducible benchmark ledger — dispatched backend versus the equal-ISA
+From the committed, reproducible benchmark ledger: dispatched backend versus the equal-ISA
 autovectorized baseline, both shipped code. Apple M2 (NEON):
 
 | Operation | Speedup |
 |---|---|
-| select: bitmap → indices | **5.0–7.4×** |
-| sub-byte bit-unpack (w=1..7) | **6.9–11.0×** |
-| float sum / float min | **4.0–7.9×** |
-| checked / saturating arithmetic | **1.4–1.7×** |
-| filter selected values | **1.6–1.8×** |
-| narrow compare (i8/i16/i32) | **1.1–2.9×** |
+| select: bitmap to indices | **5.0 to 7.4x** |
+| sub-byte bit-unpack (w=1..7) | **6.9 to 11.0x** |
+| float sum / float min | **4.0 to 7.9x** |
+| checked / saturating arithmetic | **1.4 to 1.7x** |
+| filter selected values | **1.6 to 1.8x** |
+| narrow compare (i8/i16/i32) | **1.1 to 2.9x** |
 | 64-bit compare bitmap, 8-byte arith, integer min | parity, on purpose¹ |
 
 ¹ Where the compiler's autovectorized code measured faster than handwritten NEON, Quiver routes to
-it and says so — the losing measurements stay published.
+it and says so. The losing measurements stay published.
 
-Intel i9-9900K, Coffee Lake (AVX2) — run `20260805-f7b016f85d08`, 377 entries, zero CV
-rejections:
+Intel i9-9900K, Coffee Lake (AVX2, Ubuntu, bare metal, turbo off), run `20260805-f7b016f85d08`,
+377 entries, zero CV rejections:
 
 | Operation | Speedup (avx2 vs autovec-avx2) |
 |---|---|
-| select: bitmap → indices | **4.8–5.2×** |
-| checked arithmetic | **2.6–3.2×** |
-| compare → bitmap | **2.3–3.2×** |
-| filter selected values | **2.5–2.8×** |
-| saturating arithmetic, 8-byte mask/take | autovec wins or parity — published as measured¹ |
+| select: bitmap to indices | **4.8 to 5.2x** |
+| checked arithmetic | **2.6 to 3.2x** |
+| compare to bitmap | **2.3 to 3.2x** |
+| filter selected values | **2.5 to 2.8x** |
+| saturating arithmetic, 8-byte mask/take | autovec wins or parity, published as measured¹ |
 
 **Two machines. These are not universal cross-CPU claims.** The ledger methodology (fresh process
 per repetition, CV gate, no unverifiable numbers) and every entry behind both tables are in
-[`ledger/`](ledger/README.md). Registering an AVX-512 x86 or additional Arm machine is the single
-most valuable contribution — see [contributing](CONTRIBUTING.md).
+[`ledger/`](ledger/README.md). No AVX-512 timing exists yet. Registering an AVX-512 x86 or additional Arm machine is the single
+most valuable contribution; see [contributing](CONTRIBUTING.md).
 
 ## Support matrix
 
@@ -143,14 +187,14 @@ Three different claims, kept distinct: *compiles*, *correctness-tested*, and *pe
 
 | Platform | Scalar | AVX2 | AVX-512 | NEON | Performance evidence |
 |---|---|---|---|---|---|
-| Linux x86-64 | tested | tested | tested (Intel SDE emulator) | — | **i9-9900K AVX2 ledger** |
-| macOS ARM64 | tested | — | — | tested | **Apple M2 ledger** |
-| Linux ARM64 | tested | — | — | tested | pending |
-| Windows x86-64 | tested² | tested² | compiles only² | — | pending |
+| Linux x86-64 | tested | tested | tested (Intel SDE emulator) | n/a | **i9-9900K AVX2 ledger** |
+| macOS ARM64 | tested | n/a | n/a | tested | **Apple M2 ledger** |
+| Linux ARM64 | tested | n/a | n/a | tested | pending |
+| Windows x86-64 | tested² | tested² | compiles only² | n/a | pending |
 
 ² MSVC builds and passes the **full** test suite with **no exclusions** (128/128) on scalar and
-AVX2, sanitizers excepted — `QUIVER_SANITIZE` is unsupported on MSVC, so ASan/UBSan/TSan run on
-tier-1 toolchains only. The Windows AVX-512 backend compiles but has never been executed — the verification
+AVX2, sanitizers excepted: `QUIVER_SANITIZE` is unsupported on MSVC, so ASan/UBSan/TSan run on
+tier-1 toolchains only. The Windows AVX-512 backend compiles but has never been executed: the verification
 machine has no AVX-512 and the Intel SDE legs are Linux-only. Windows stays labelled toolchain
 tier-2: Charter §8.1 gates tier-1 promotion on demonstrated demand, and tier-1 promises are made
 only for GCC/Clang. No Windows performance evidence exists; the committed x86 ledger entries (intel-coffee-lake) are
@@ -166,7 +210,7 @@ from Linux.
 | Dependency-free two-file drop-in | yes | no | varies |
 | Public reproducible benchmark ledger | yes | rarely standalone | usually no |
 
-Already on DuckDB, Arrow, Velox, or ClickHouse? You probably do not need Quiver — they live one
+Already on DuckDB, Arrow, Velox, or ClickHouse? You probably do not need Quiver; they live one
 layer up. Building your own engine, store, or dataframe layer and want only the fast primitives?
 That is the gap. No performance comparison against those systems is claimed anywhere: they were
 not measured.
@@ -174,24 +218,12 @@ not measured.
 **Not for you if** you need a database, GPU/distributed/streaming execution, or a general
 vector-math toolkit. Quiver is a fixed, closed set of analytical operations.
 
-## Status
-
-- **Current release: [v0.8.0](https://github.com/div0rce/quiver/releases/latest).** All ten
-  operation groups on scalar + AVX2 + NEON natively; AVX-512 correctness-verified under Intel SDE.
-  The public API is frozen and audited.
-- **The release pipeline is live**: a tag runs the full gate plus the nightly suite (differential
-  cross product, 4.5 h fuzz, MSan/LSan) and publishes the two-file drop-in with checksums and
-  build provenance.
-- **Road to v1.0 is evidence, not features**: register more benchmark machines (x86 AVX-512,
-  more Arm), fill the cross-CPU record, run the release regression gates on ≥2 machines. The plan:
-  [hardware coverage](docs/benchmarks/hardware-coverage-plan.md).
-
 ## Documentation and background
 
-- [Documentation site](https://div0rce.github.io/quiver/) — install, quickstart, API reference,
+- [Documentation site](https://div0rce.github.io/quiver/): install, quickstart, API reference,
   performance record
 - [Performance ledger](ledger/README.md) and the [benchmark methodology](docs/benchmarks/methodology.md)
-- [Contributing](CONTRIBUTING.md) — including the two highest-value contributions: hardware
+- [Contributing](CONTRIBUTING.md), including the two highest-value contributions: hardware
   benchmark submissions and package-manager ports
 - Project internals: [Design Charter](docs/design/DESIGN_CHARTER.md) ·
   [Engineering PRD](docs/prd/README.md) · [ADRs](docs/adr/README.md) ·
@@ -200,3 +232,7 @@ vector-math toolkit. Quiver is a fixed, closed set of analytical operations.
 ## License
 
 [Apache-2.0](LICENSE).
+
+---
+
+Built by Moustafa Nasr · [github.com/div0rce](https://github.com/div0rce) · [linkedin.com/in/mn801](https://www.linkedin.com/in/mn801)
