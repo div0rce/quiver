@@ -1,4 +1,4 @@
-# Quiver
+<p align="center"><img src="docs/readme/banner.svg" alt="Quiver" width="100%"></p>
 
 **Dependency-free C++23 SIMD kernels for columnar analytics (compare, filter, gather, reduce, hash, unpack) behind one API, with scalar, AVX2, AVX-512, or NEON code selected at run time.**
 
@@ -17,6 +17,10 @@ is different on every CPU, results can drift between instruction sets, and the c
 autovectorizer is a strong baseline that handwritten SIMD does not always beat. Quiver writes that
 layer once per CPU, tests every backend against the scalar reference, and publishes every
 measurement, including the ones it loses.
+
+## How it works
+
+<p align="center"><img src="docs/readme/how-it-works.svg" alt="Animated diagram, step by step: 1. Your code calls one function. 2. At startup, Quiver checks the CPU once. 3. Each call goes straight to that chip&#x27;s backend. 4. Every backend must match the scalar version. 5. Then it&#x27;s timed against the compiler&#x27;s own SIMD." width="720"></p>
 
 ## Highlights
 
@@ -45,6 +49,8 @@ flowchart TD
   D -->|x86| A5[AVX-512]
   D -->|Arm| N[NEON]
 ```
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/speedup-dark.svg"><img src="docs/readme/speedup-light.svg" alt="Speedup over the compiler's autovectorized code on Apple M2 with NEON, from the benchmark ledger: 6.9 to 11.0x on sub-byte bit-unpack, 5.0 to 7.4x on select, 4.0 to 7.9x on float sum and min, smaller gains elsewhere, and rows where the compiler tied or won." width="560"></picture></p>
 
 ## Quick start: two files, one compile command
 
